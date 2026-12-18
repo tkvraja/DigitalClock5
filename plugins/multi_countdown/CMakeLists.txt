@@ -7,6 +7,6 @@ qt_add_plugin(${PROJECT_NAME} CLASS_NAME MultiCountdownPluginFactory
 )
 
 set_clock_plugin_common_properties(${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME} PRIVATE PluginCore Qt6::Widgets)
+target_link_libraries(${PROJECT_NAME} PRIVATE PluginCore Qt6::Widgets Qt6::Multimedia QHotkey::QHotkey)
 configure_file(${PROJECT_NAME}.json.in ${PROJECT_NAME}.json @ONLY)
 target_win_deploy_qt(${PROJECT_NAME} "plugins/${PROJECT_NAME}.dll")
