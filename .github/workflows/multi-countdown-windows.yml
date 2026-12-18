@@ -2,11 +2,15 @@ name: MultiCountdown Windows plugin build
 
 on:
   push:
-    branches:
-      - feature/multi-countdown
+    branches: [feature/multi-countdown]
+    paths:
+      - 'plugins/multi_countdown/**'
+      - 'plugins/CMakeLists.txt'
+      - '.github/workflows/multi-countdown-windows.yml'
+      - 'CMakeLists.txt'
+      - 'plugin_core/**'
   pull_request:
-    branches:
-      - master
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -29,17 +33,26 @@ jobs:
         with:
           version: '6.10.*'
           arch: win64_msvc2022_64
-          archives: qtbase qtsvg qttools qttranslations
+          modules: qtmultimedia
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -D CMAKE_BUILD_TYPE=Release
 
       - name: Build MultiCountdown plugin
-        run: cmake --build build --target multi_countdown --config Release
+        run: cmake --build build --target multi_countdown --config Release --verbose
 
-      - name: Upload plugin DLL
+      - name: Stage plugin binary
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Path build -Filter '*multi_countdown*.dll' -Recurse | Where-Object { $_.FullName -match 'plugins' } | Select-Object -First 1
+          if (-not $dll) { throw 'MultiCountdown DLL was not produced. Build output is not an installable plugin.' }
+          New-Item -ItemType Directory -Force -Path package/plugins | Out-Null
+          Copy-Item $dll.FullName package/plugins/multi_countdown.dll
+          windeployqt --release --no-translations package/plugins/multi_countdown.dll --dir package
+
+      - name: Upload plugin package
         uses: actions/upload-artifact@v4
         with:
           name: MultiCountdown-Windows-x64
-          path: build/plugins/multi_countdown.dll
+          path: package/**
           if-no-files-found: error
