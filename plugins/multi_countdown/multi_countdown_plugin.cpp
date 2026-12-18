@@ -91,7 +91,21 @@ public:
       QObject::connect(t.durationBox, qOverload<int>(&QSpinBox::valueChanged), _panel, [this, i](int v) {
         auto& state = _timers[static_cast<size_t>(i)];
         state.duration = v;
-        if (!state.running) { state.remaining = v; state.overlay->display(v); }
+        if (state.running) {
+          // Apply duration edits against the timer's existing elapsed time immediately.
+          const qint64 elapsed = state.elapsedBeforePause + state.elapsed.elapsed();
+          state.remaining = std::max<qint64>(0, state.duration - elapsed / 1000);
+          state.overlay->display(state.remaining);
+          if (state.remaining == 0) {
+            state.running = false;
+            state.status->setText(tr("Complete"));
+          }
+        } else {
+          state.elapsedBeforePause = 0;
+          state.remaining = v;
+          state.overlay->display(v);
+          state.status->setText(tr("Ready"));
+        }
       });
       QObject::connect(start, &QPushButton::clicked, _panel, [this, i] { startTimer(i); });
       QObject::connect(pause, &QPushButton::clicked, _panel, [this, i] { pauseTimer(i); });
