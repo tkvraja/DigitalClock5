@@ -118,15 +118,25 @@ public:
     _panel->resize(720, 310);
   }
 
-  ~MultiCountdownInstance() override { shutdown(); }
+  ~MultiCountdownInstance() override
+  {
+    shutdown();
+    delete _panel;
+    _panel = nullptr;
+    for (auto& t : _timers) {
+      delete t.overlay;
+      t.overlay = nullptr;
+    }
+  }
 
 public slots:
   void startup() override { _panel->show(); for (auto& t : _timers) t.overlay->show(); }
   void shutdown() override {
     if (_tick) _tick->stop();
-    if (_panel) { _panel->close(); delete _panel; _panel = nullptr; }
+    if (_panel) _panel->hide();
     for (auto& t : _timers) {
-      if (t.overlay) { t.overlay->close(); delete t.overlay; t.overlay = nullptr; }
+      t.running = false;
+      if (t.overlay) t.overlay->hide();
     }
   }
   void update(const QDateTime&) override {}
