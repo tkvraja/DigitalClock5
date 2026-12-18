@@ -224,6 +224,8 @@ private:
   std::array<TimerState, 5> _timers;
 };
 
+MultiCountdownPluginFactory::~MultiCountdownPluginFactory() = default;
+
 void MultiCountdownPluginFactory::init(Context&& ctx)
 {
   _instances.clear();
