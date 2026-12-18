@@ -11,248 +11,233 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QSettings>
+#include <QFileDialog>
+#include <QColorDialog>
+#include <QFontDialog>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QSlider>
+#include <QMediaPlayer>
+#include <QAudioOutput>
+#include <QUrl>
+#include <QDir>
+#include <QApplication>
+#include <QScreen>
+#include <QKeySequence>
+#include <QMessageBox>
+#include <QHotkey>
 #include <algorithm>
 #include <array>
+#include <memory>
 
 namespace {
-class TimerOverlay final : public QWidget
-{
+struct TimerOptions {
+  QString name;
+  QString format = "MM:SS";
+  QColor color = QColor("#1687ff");
+  QColor background = Qt::transparent;
+  QFont font = QFont("Segoe UI", 42, QFont::Bold);
+  QString sound;
+  QString startKey, pauseKey, resetKey, showKey, hideKey;
+  int volume = 80;
+  int warningAt = 10;
+  bool alwaysOnTop = true;
+  bool countUpAfterZero = false;
+  bool flashOnComplete = true;
+  bool clickThrough = false;
+  bool locked = false;
+  bool hideOnComplete = false;
+  bool useSound = false;
+};
+
+class TimerOverlay final : public QWidget {
 public:
-  explicit TimerOverlay(int index) : QWidget(nullptr), _label(new QLabel("00:00", this))
-  {
-    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+  explicit TimerOverlay(int index) : QWidget(nullptr), _label(new QLabel("00:60", this)) {
+    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
     setAttribute(Qt::WA_TranslucentBackground);
     _label->setAlignment(Qt::AlignCenter);
     _label->setAttribute(Qt::WA_TransparentForMouseEvents);
-    _label->setStyleSheet("QLabel { color: #1687ff; background: transparent; "
-                          "font: bold 42pt 'Segoe UI'; padding: 5px; }");
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 2, 6, 2);
+    layout->setContentsMargins(5, 2, 5, 2);
     layout->addWidget(_label);
-    auto* grip = new QSizeGrip(this);
-    grip->setFixedSize(14, 14);
-    layout->addWidget(grip, 0, Qt::AlignRight | Qt::AlignBottom);
-    setMinimumSize(100, 48);
+    _grip = new QSizeGrip(this);
+    _grip->setFixedSize(14, 14);
+    layout->addWidget(_grip, 0, Qt::AlignRight | Qt::AlignBottom);
     resize(220, 90);
     move(80 + (index % 3) * 230, 80 + (index / 3) * 110);
     setWindowTitle(QString("MultiCountdown %1").arg(index + 1));
   }
-
-  void display(qint64 seconds)
-  {
-    seconds = std::max<qint64>(0, seconds);
-    const auto h = seconds / 3600;
-    const auto m = (seconds / 60) % 60;
-    const auto s = seconds % 60;
-    _label->setText(h > 0 ? QString("%1:%2:%3").arg(h).arg(m, 2, 10, QLatin1Char('0')).arg(s, 2, 10, QLatin1Char('0'))
-                          : QString("%1:%2").arg(seconds / 60).arg(s, 2, 10, QLatin1Char('0')));
+  void display(qint64 seconds, const TimerOptions& o, bool warning = false) {
+    const qint64 safe = std::max<qint64>(0, seconds);
+    QString txt;
+    if (o.format == "Seconds") txt = QString::number(safe);
+    else if (o.format == "HH:MM:SS" || safe >= 3600)
+      txt = QString("%1:%2:%3").arg(safe/3600, 2, 10, QLatin1Char('0')).arg((safe/60)%60, 2, 10, QLatin1Char('0')).arg(safe%60, 2, 10, QLatin1Char('0'));
+    else if (o.format == "DD:HH:MM:SS")
+      txt = QString("%1:%2:%3:%4").arg(safe/86400, 2, 10, QLatin1Char('0')).arg((safe/3600)%24, 2, 10, QLatin1Char('0')).arg((safe/60)%60, 2, 10, QLatin1Char('0')).arg(safe%60, 2, 10, QLatin1Char('0'));
+    else txt = QString("%1:%2").arg(safe/60).arg(safe%60, 2, 10, QLatin1Char('0'));
+    _label->setText(txt);
+    QFont f=o.font; _label->setFont(f);
+    _label->setStyleSheet(QString("QLabel { color:%1; background:transparent; padding:5px; }").arg((warning ? QColor(Qt::red) : o.color).name(QColor::HexArgb)));
+    setStyleSheet(QString("QWidget { background-color:%1; }").arg(o.background.name(QColor::HexArgb)));
+    setWindowFlag(Qt::WindowStaysOnTopHint, o.alwaysOnTop);
+    setAttribute(Qt::WA_TransparentForMouseEvents, o.clickThrough);
+    _grip->setVisible(!o.locked && !o.clickThrough);
+    if (isVisible()) show();
   }
 protected:
-  void mousePressEvent(QMouseEvent* event) override
-  {
-    if (event->button() == Qt::LeftButton) {
-      _drag_offset = event->globalPosition().toPoint() - frameGeometry().topLeft();
-      event->accept();
-      return;
-    }
-    QWidget::mousePressEvent(event);
+  void mousePressEvent(QMouseEvent* e) override {
+    if (e->button()==Qt::LeftButton && !_locked) { _drag=e->globalPosition().toPoint()-frameGeometry().topLeft(); e->accept(); return; }
+    QWidget::mousePressEvent(e);
   }
-
-  void mouseMoveEvent(QMouseEvent* event) override
-  {
-    if (event->buttons() & Qt::LeftButton) {
-      move(event->globalPosition().toPoint() - _drag_offset);
-      event->accept();
-      return;
-    }
-    QWidget::mouseMoveEvent(event);
+  void mouseMoveEvent(QMouseEvent* e) override {
+    if ((e->buttons()&Qt::LeftButton) && !_locked) { move(e->globalPosition().toPoint()-_drag); e->accept(); return; }
+    QWidget::mouseMoveEvent(e);
   }
-
+public:
+  void setLocked(bool v) { _locked=v; }
 private:
-  QLabel* _label;
-  QPoint _drag_offset;
+  QLabel* _label; QSizeGrip* _grip; QPoint _drag; bool _locked=false;
 };
 
 struct TimerState {
-  qint64 duration = 60;
-  qint64 remaining = 60;
-  qint64 elapsedBeforePause = 0;
-  QElapsedTimer elapsed;
-  bool running = false;
-  TimerOverlay* overlay = nullptr;
-  QSpinBox* durationBox = nullptr;
-  QLabel* status = nullptr;
+  qint64 duration=60, remaining=60, elapsedBeforePause=0;
+  QElapsedTimer elapsed; bool running=false, completed=false;
+  TimerOverlay* overlay=nullptr; QSpinBox* durationBox=nullptr;
+  QLabel* status=nullptr; QLabel* nameLabel=nullptr;
+  TimerOptions opt;
+  std::array<std::unique_ptr<QHotkey>,5> hotkeys;
+  std::unique_ptr<QMediaPlayer> player;
+  std::unique_ptr<QAudioOutput> audio;
 };
 }
 
-class MultiCountdownInstance final : public ClockPluginInstance
-{
+class MultiCountdownInstance final : public ClockPluginInstance {
   Q_OBJECT
 public:
-  explicit MultiCountdownInstance(QObject* parent = nullptr) : ClockPluginInstance(parent)
-  {
-    _panel = new QWidget(nullptr);
-    _panel->setWindowTitle(tr("MultiCountdown — Operator Panel"));
-    auto* root = new QVBoxLayout(_panel);
-    auto* global = new QHBoxLayout();
-    auto* startAll = new QPushButton(tr("Start All"));
-    auto* pauseAll = new QPushButton(tr("Pause All"));
-    auto* resetAll = new QPushButton(tr("Reset All"));
-    global->addWidget(startAll); global->addWidget(pauseAll); global->addWidget(resetAll);
+  explicit MultiCountdownInstance(QObject* parent=nullptr) : ClockPluginInstance(parent) {
+    _panel=new QWidget(nullptr); _panel->setWindowTitle(tr("MultiCountdown — Operator Panel"));
+    auto* root=new QVBoxLayout(_panel);
+    auto* global=new QHBoxLayout();
+    auto addGlobal=[&](const QString& text, auto fn){ auto* b=new QPushButton(text); global->addWidget(b); connect(b,&QPushButton::clicked,_panel,fn); };
+    addGlobal(tr("Start All"),[this]{for(int i=0;i<5;++i)startTimer(i);});
+    addGlobal(tr("Pause All"),[this]{for(int i=0;i<5;++i)pauseTimer(i);});
+    addGlobal(tr("Reset All"),[this]{for(int i=0;i<5;++i)resetTimer(i);});
+    addGlobal(tr("Show All"),[this]{for(auto& t:_timers){t.overlay->show();t.overlay->raise();}});
+    addGlobal(tr("Hide All"),[this]{for(auto& t:_timers)t.overlay->hide();});
     root->addLayout(global);
-    for (int i = 0; i < 5; ++i) {
-      auto& t = _timers[static_cast<size_t>(i)];
-      t.overlay = new TimerOverlay(i);
-      auto* row = new QHBoxLayout();
-      row->addWidget(new QLabel(tr("Timer %1 (seconds)").arg(i + 1)));
-      t.durationBox = new QSpinBox();
-      t.durationBox->setRange(1, 604800);
-      t.durationBox->setValue(60);
-      row->addWidget(t.durationBox);
-      auto* start = new QPushButton(tr("Start"));
-      auto* pause = new QPushButton(tr("Pause"));
-      auto* reset = new QPushButton(tr("Reset"));
-      auto* show = new QPushButton(tr("Show"));
-      t.status = new QLabel(tr("Ready"));
-      row->addWidget(start); row->addWidget(pause); row->addWidget(reset);
-      row->addWidget(show); row->addWidget(t.status);
-      root->addLayout(row);
-      QObject::connect(t.durationBox, qOverload<int>(&QSpinBox::valueChanged), _panel, [this, i](int v) {
-        auto& state = _timers[static_cast<size_t>(i)];
-        state.duration = v;
-        if (state.running) {
-          // Apply duration edits against the timer's existing elapsed time immediately.
-          const qint64 elapsed = state.elapsedBeforePause + state.elapsed.elapsed();
-          state.remaining = std::max<qint64>(0, state.duration - elapsed / 1000);
-          state.overlay->display(state.remaining);
-          if (state.remaining == 0) {
-            state.running = false;
-            state.status->setText(tr("Complete"));
-          }
-        } else {
-          state.elapsedBeforePause = 0;
-          state.remaining = v;
-          state.overlay->display(v);
-          state.status->setText(tr("Ready"));
-        }
+    for(int i=0;i<5;++i) {
+      auto& t=_timers[static_cast<size_t>(i)];
+      loadState(i,t);
+      t.overlay=new TimerOverlay(i); t.overlay->setLocked(t.opt.locked);
+      t.player=std::make_unique<QMediaPlayer>(); t.audio=std::make_unique<QAudioOutput>();
+      t.player->setAudioOutput(t.audio.get()); t.audio->setVolume(t.opt.volume/100.0);
+      auto* row=new QHBoxLayout();
+      t.nameLabel=new QLabel(t.opt.name.isEmpty()?tr("Timer %1").arg(i+1):t.opt.name);
+      row->addWidget(t.nameLabel);
+      t.durationBox=new QSpinBox(); t.durationBox->setRange(1,604800); t.durationBox->setValue(static_cast<int>(t.duration)); row->addWidget(t.durationBox);
+      auto button=[&](const QString& text, auto fn){auto* b=new QPushButton(text);row->addWidget(b);connect(b,&QPushButton::clicked,_panel,fn);};
+      button(tr("Start"),[this,i]{startTimer(i);});
+      button(tr("Pause"),[this,i]{pauseTimer(i);});
+      button(tr("Reset"),[this,i]{resetTimer(i);});
+      button(tr("Show"),[this,i]{auto*w=_timers[static_cast<size_t>(i)].overlay;w->show();w->raise();});
+      button(tr("Hide"),[this,i]{_timers[static_cast<size_t>(i)].overlay->hide();});
+      button(tr("Settings"),[this,i]{editSettings(i);});
+      t.status=new QLabel(tr("Ready"));row->addWidget(t.status);root->addLayout(row);
+      connect(t.durationBox,qOverload<int>(&QSpinBox::valueChanged),_panel,[this,i](int v){
+        auto& s=_timers[static_cast<size_t>(i)]; s.duration=v;
+        if(s.running){qint64 e=s.elapsedBeforePause+s.elapsed.elapsed();s.remaining=std::max<qint64>(0,s.duration-e/1000);}
+        else{s.elapsedBeforePause=0;s.remaining=v;s.completed=false;}
+        render(i);
       });
-      QObject::connect(start, &QPushButton::clicked, _panel, [this, i] { startTimer(i); });
-      QObject::connect(pause, &QPushButton::clicked, _panel, [this, i] { pauseTimer(i); });
-      QObject::connect(reset, &QPushButton::clicked, _panel, [this, i] { resetTimer(i); });
-      QObject::connect(show, &QPushButton::clicked, _panel, [this, i] {
-        auto* w = _timers[static_cast<size_t>(i)].overlay;
-        w->show(); w->raise();
-      });
-      t.overlay->display(t.remaining);
+      t.remaining=t.duration; render(i); registerHotkeys(i); t.overlay->show();
     }
-    QObject::connect(startAll, &QPushButton::clicked, _panel, [this] {
-      for (int i = 0; i < 5; ++i) startTimer(i);
-    });
-    QObject::connect(pauseAll, &QPushButton::clicked, _panel, [this] {
-      for (int i = 0; i < 5; ++i) pauseTimer(i);
-    });
-    QObject::connect(resetAll, &QPushButton::clicked, _panel, [this] {
-      for (int i = 0; i < 5; ++i) resetTimer(i);
-    });
-    _tick = new QTimer(this);
-    _tick->setInterval(100);
-    QObject::connect(_tick, &QTimer::timeout, this, [this] { updateTimers(); });
-    _tick->start();
-    _panel->resize(720, 310);
+    _tick=new QTimer(this);_tick->setInterval(100);connect(_tick,&QTimer::timeout,this,[this]{updateTimers();});_tick->start();
+    _panel->resize(1040,330);
   }
-
-  ~MultiCountdownInstance() override
-  {
-    shutdown();
-    delete _panel;
-    _panel = nullptr;
-    for (auto& t : _timers) {
-      delete t.overlay;
-      t.overlay = nullptr;
-    }
-  }
-
+  ~MultiCountdownInstance() override { shutdown(); delete _panel; for(auto&t:_timers)delete t.overlay; }
 public slots:
-  void startup() override {
-    if (_tick) _tick->start();
-    _panel->show();
-    for (auto& t : _timers) t.overlay->show();
-  }
-  void shutdown() override {
-    if (_tick) _tick->stop();
-    if (_panel) _panel->hide();
-    for (auto& t : _timers) {
-      t.running = false;
-      if (t.overlay) t.overlay->hide();
-    }
-  }
+  void startup() override {if(_tick)_tick->start();_panel->show();for(auto&t:_timers)if(!t.opt.hideOnComplete||!t.completed)t.overlay->show();}
+  void shutdown() override {if(_tick)_tick->stop();if(_panel)_panel->hide();for(int i=0;i<5;++i){auto&t=_timers[static_cast<size_t>(i)];saveState(i,t);t.running=false;if(t.overlay)t.overlay->hide();for(auto&h:t.hotkeys)h.reset();}}
   void update(const QDateTime&) override {}
-
 private:
-  void startTimer(int i) {
-    auto& t = _timers[static_cast<size_t>(i)];
-    if (t.running || t.remaining <= 0) return;
-    t.elapsed.start();
-    t.running = true;
-    t.status->setText(tr("Running"));
+  QString key(int i,const QString& k) const{return QString("timers/%1/%2").arg(i).arg(k);}
+  void loadState(int i,TimerState& t){
+    QSettings s("DigitalClock5","MultiCountdown");
+    t.duration=s.value(key(i,"duration"),60).toLongLong();t.remaining=s.value(key(i,"remaining"),t.duration).toLongLong();
+    t.opt.name=s.value(key(i,"name"),QString("Timer %1").arg(i+1)).toString();
+    t.opt.format=s.value(key(i,"format"),"MM:SS").toString();t.opt.color=QColor(s.value(key(i,"color"),"#1687ff").toString());
+    t.opt.background=QColor(s.value(key(i,"background"),"transparent").toString());t.opt.font.fromString(s.value(key(i,"font"),t.opt.font.toString()).toString());
+    t.opt.sound=s.value(key(i,"sound")).toString();t.opt.volume=s.value(key(i,"volume"),80).toInt();
+    t.opt.warningAt=s.value(key(i,"warning"),10).toInt();t.opt.alwaysOnTop=s.value(key(i,"top"),true).toBool();
+    t.opt.countUpAfterZero=s.value(key(i,"countup"),false).toBool();t.opt.flashOnComplete=s.value(key(i,"flash"),true).toBool();
+    t.opt.clickThrough=s.value(key(i,"clickthrough"),false).toBool();t.opt.locked=s.value(key(i,"locked"),false).toBool();
+    t.opt.hideOnComplete=s.value(key(i,"hidecomplete"),false).toBool();
+    t.opt.startKey=s.value(key(i,"startkey")).toString();t.opt.pauseKey=s.value(key(i,"pausekey")).toString();
+    t.opt.resetKey=s.value(key(i,"resetkey")).toString();t.opt.showKey=s.value(key(i,"showkey")).toString();t.opt.hideKey=s.value(key(i,"hidekey")).toString();
+    t.elapsedBeforePause=s.value(key(i,"elapsed"),0).toLongLong();
   }
-  void pauseTimer(int i) {
-    auto& t = _timers[static_cast<size_t>(i)];
-    if (!t.running) return;
-    t.elapsedBeforePause += t.elapsed.elapsed();
-    t.remaining = std::max<qint64>(0, t.duration - t.elapsedBeforePause / 1000);
-    t.running = false;
-    t.status->setText(tr("Paused"));
+  void saveState(int i,const TimerState&t){
+    QSettings s("DigitalClock5","MultiCountdown");
+    s.setValue(key(i,"duration"),t.duration);s.setValue(key(i,"remaining"),t.remaining);s.setValue(key(i,"name"),t.opt.name);
+    s.setValue(key(i,"format"),t.opt.format);s.setValue(key(i,"color"),t.opt.color.name(QColor::HexArgb));s.setValue(key(i,"background"),t.opt.background.name(QColor::HexArgb));
+    s.setValue(key(i,"font"),t.opt.font.toString());s.setValue(key(i,"sound"),t.opt.sound);s.setValue(key(i,"volume"),t.opt.volume);
+    s.setValue(key(i,"warning"),t.opt.warningAt);s.setValue(key(i,"top"),t.opt.alwaysOnTop);s.setValue(key(i,"countup"),t.opt.countUpAfterZero);
+    s.setValue(key(i,"flash"),t.opt.flashOnComplete);s.setValue(key(i,"clickthrough"),t.opt.clickThrough);s.setValue(key(i,"locked"),t.opt.locked);s.setValue(key(i,"hidecomplete"),t.opt.hideOnComplete);
+    s.setValue(key(i,"startkey"),t.opt.startKey);s.setValue(key(i,"pausekey"),t.opt.pauseKey);s.setValue(key(i,"resetkey"),t.opt.resetKey);s.setValue(key(i,"showkey"),t.opt.showKey);s.setValue(key(i,"hidekey"),t.opt.hideKey);
+    s.setValue(key(i,"elapsed"),t.elapsedBeforePause);s.sync();
   }
-  void resetTimer(int i) {
-    auto& t = _timers[static_cast<size_t>(i)];
-    t.running = false; t.elapsedBeforePause = 0; t.remaining = t.duration;
-    t.overlay->display(t.remaining); t.status->setText(tr("Ready"));
+  void editSettings(int i){
+    auto&t=_timers[static_cast<size_t>(i)]; QDialog d(_panel);d.setWindowTitle(tr("Timer %1 settings").arg(i+1));auto* form=new QFormLayout(&d);
+    auto* name=new QLineEdit(t.opt.name);form->addRow(tr("Timer name"),name);
+    auto* format=new QComboBox();format->addItems({"Seconds","MM:SS","HH:MM:SS","DD:HH:MM:SS"});format->setCurrentText(t.opt.format);form->addRow(tr("Display format"),format);
+    auto* color=new QPushButton(t.opt.color.name());form->addRow(tr("Digit colour"),color);
+    connect(color,&QPushButton::clicked,&d,[&]{auto c=QColorDialog::getColor(t.opt.color,&d);if(c.isValid()){t.opt.color=c;color->setText(c.name());}});
+    auto* bg=new QPushButton(t.opt.background.name(QColor::HexArgb));form->addRow(tr("Background colour"),bg);
+    connect(bg,&QPushButton::clicked,&d,[&]{auto c=QColorDialog::getColor(t.opt.background,&d,tr("Overlay background"),QColorDialog::ShowAlphaChannel);if(c.isValid()){t.opt.background=c;bg->setText(c.name(QColor::HexArgb));}});
+    auto* font=new QPushButton(t.opt.font.toString());form->addRow(tr("Digit font / skin style"),font);
+    connect(font,&QPushButton::clicked,&d,[&]{bool ok=false;auto f=QFontDialog::getFont(&ok,t.opt.font,&d);if(ok){t.opt.font=f;font->setText(f.family()+" "+QString::number(f.pointSize()));}});
+    auto* sound=new QLineEdit(t.opt.sound);auto* browse=new QPushButton(tr("Browse…"));auto* soundRow=new QWidget;auto* sh=new QHBoxLayout(soundRow);sh->setContentsMargins(0,0,0,0);sh->addWidget(sound);sh->addWidget(browse);form->addRow(tr("Completion sound"),soundRow);
+    connect(browse,&QPushButton::clicked,&d,[&]{auto f=QFileDialog::getOpenFileName(&d,tr("Select sound"),QDir::homePath(),tr("Audio (*.wav *.mp3 *.ogg *.flac *.m4a)"));if(!f.isEmpty())sound->setText(f);});
+    auto* volume=new QSlider(Qt::Horizontal);volume->setRange(0,100);volume->setValue(t.opt.volume);form->addRow(tr("Sound volume"),volume);
+    auto* warning=new QSpinBox;warning->setRange(0,3600);warning->setValue(t.opt.warningAt);form->addRow(tr("Warning threshold (seconds)"),warning);
+    auto* top=new QCheckBox;top->setChecked(t.opt.alwaysOnTop);form->addRow(tr("Always on top"),top);
+    auto* click=new QCheckBox;click->setChecked(t.opt.clickThrough);form->addRow(tr("Click-through overlay"),click);
+    auto* lock=new QCheckBox;lock->setChecked(t.opt.locked);form->addRow(tr("Lock position"),lock);
+    auto* countup=new QCheckBox;countup->setChecked(t.opt.countUpAfterZero);form->addRow(tr("Count up after zero"),countup);
+    auto* flash=new QCheckBox;flash->setChecked(t.opt.flashOnComplete);form->addRow(tr("Flash at completion"),flash);
+    auto* hide=new QCheckBox;hide->setChecked(t.opt.hideOnComplete);form->addRow(tr("Hide after completion"),hide);
+    auto keyEdit=[&](const QString& label,const QString& val){auto* e=new QKeySequenceEdit(QKeySequence(val));form->addRow(label,e);return e;};
+    auto* startK=keyEdit(tr("Start shortcut"),t.opt.startKey);auto* pauseK=keyEdit(tr("Pause shortcut"),t.opt.pauseKey);auto* resetK=keyEdit(tr("Reset shortcut"),t.opt.resetKey);auto* showK=keyEdit(tr("Show shortcut"),t.opt.showKey);auto* hideK=keyEdit(tr("Hide shortcut"),t.opt.hideKey);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(buttons);connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    if(d.exec()!=QDialog::Accepted)return;
+    t.opt.name=name->text();t.nameLabel->setText(t.opt.name);t.opt.format=format->currentText();t.opt.sound=sound->text();t.opt.volume=volume->value();t.opt.warningAt=warning->value();t.opt.alwaysOnTop=top->isChecked();t.opt.clickThrough=click->isChecked();t.opt.locked=lock->isChecked();t.opt.countUpAfterZero=countup->isChecked();t.opt.flashOnComplete=flash->isChecked();t.opt.hideOnComplete=hide->isChecked();
+    t.opt.startKey=startK->keySequence().toString();t.opt.pauseKey=pauseK->keySequence().toString();t.opt.resetKey=resetK->keySequence().toString();t.opt.showKey=showK->keySequence().toString();t.opt.hideKey=hideK->keySequence().toString();
+    t.audio->setVolume(t.opt.volume/100.0);t.overlay->setLocked(t.opt.locked);render(i);registerHotkeys(i);saveState(i,t);
   }
-  void updateTimers() {
-    for (auto& t : _timers) {
-      if (!t.running) continue;
-      const qint64 elapsed = t.elapsedBeforePause + t.elapsed.elapsed();
-      t.remaining = std::max<qint64>(0, t.duration - elapsed / 1000);
-      t.overlay->display(t.remaining);
-      if (t.remaining == 0) { t.running = false; t.status->setText(tr("Complete")); }
+  void registerHotkeys(int i){
+    auto&t=_timers[static_cast<size_t>(i)];for(auto&h:t.hotkeys)h.reset();
+    const std::array<QString,5> seq={t.opt.startKey,t.opt.pauseKey,t.opt.resetKey,t.opt.showKey,t.opt.hideKey};
+    for(int n=0;n<5;++n)if(!seq[n].isEmpty()){
+      t.hotkeys[n]=std::make_unique<QHotkey>(QKeySequence(seq[n]),true,this);
+      connect(t.hotkeys[n].get(),&QHotkey::activated,this,[this,i,n]{auto&w=_timers[static_cast<size_t>(i)];switch(n){case 0:startTimer(i);break;case 1:pauseTimer(i);break;case 2:resetTimer(i);break;case 3:w.overlay->show();w.overlay->raise();break;case 4:w.overlay->hide();break;}});
     }
   }
-
-  QWidget* _panel = nullptr;
-  QTimer* _tick = nullptr;
-  std::array<TimerState, 5> _timers;
+  void playSound(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.opt.sound.isEmpty())return;t.player->stop();t.player->setSource(QUrl::fromLocalFile(t.opt.sound));t.player->play();}
+  void render(int i){auto&t=_timers[static_cast<size_t>(i)];const bool warn=t.running&&t.remaining<=t.opt.warningAt;t.overlay->display(t.remaining,t.opt,warn);if(t.remaining==0&&t.opt.hideOnComplete)t.overlay->hide();}
+  void startTimer(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.running)return;if(t.remaining<=0&&!t.opt.countUpAfterZero)return;t.elapsed.start();t.running=true;t.completed=false;t.status->setText(tr("Running"));}
+  void pauseTimer(int i){auto&t=_timers[static_cast<size_t>(i)];if(!t.running)return;t.elapsedBeforePause+=t.elapsed.elapsed();t.running=false;t.status->setText(tr("Paused"));saveState(i,t);}
+  void resetTimer(int i){auto&t=_timers[static_cast<size_t>(i)];t.running=false;t.completed=false;t.elapsedBeforePause=0;t.remaining=t.duration;t.status->setText(tr("Ready"));render(i);saveState(i,t);}
+  void updateTimers(){for(int i=0;i<5;++i){auto&t=_timers[static_cast<size_t>(i)];if(!t.running)continue;const qint64 elapsed=t.elapsedBeforePause+t.elapsed.elapsed();const qint64 delta=elapsed/1000;t.remaining=t.opt.countUpAfterZero?std::max<qint64>(0,t.duration-delta):std::max<qint64>(0,t.duration-delta);if(t.opt.countUpAfterZero&&delta>t.duration)t.remaining=-(delta-t.duration);render(i);if(t.remaining<=0&&!t.opt.countUpAfterZero){t.running=false;t.completed=true;t.status->setText(tr("Complete"));playSound(i);saveState(i,t);}}}
+  QWidget* _panel=nullptr;QTimer* _tick=nullptr;std::array<TimerState,5> _timers;
 };
 
-MultiCountdownPluginFactory::~MultiCountdownPluginFactory()
-{
-  for (auto& [id, inst] : _instances) { Q_UNUSED(id); delete inst; }
-  _instances.clear();
-}
-
-void MultiCountdownPluginFactory::init(Context&& ctx)
-{
-  for (auto& [id, inst] : _instances) { Q_UNUSED(id); delete inst; }
-  _instances.clear();
-  for (const auto id : ctx.active_instances)
-    _instances.emplace(id, new MultiCountdownInstance());
-}
-
-ClockPluginInstance* MultiCountdownPluginFactory::instance(size_t idx)
-{
-  auto it = _instances.find(idx);
-  if (it == _instances.end())
-    it = _instances.emplace(idx, new MultiCountdownInstance()).first;
-  return it->second;
-}
-
-void MultiCountdownPluginFactory::configure(QWidget* parent, size_t idx)
-{
-  Q_UNUSED(parent);
-  if (auto* inst = qobject_cast<MultiCountdownInstance*>(instance(idx))) {
-    // The operator panel is also the configuration/control surface.
-    inst->startup();
-  }
-}
-
+MultiCountdownPluginFactory::~MultiCountdownPluginFactory(){for(auto&[id,inst]:_instances){Q_UNUSED(id);delete inst;}_instances.clear();}
+void MultiCountdownPluginFactory::init(Context&& ctx){for(auto&[id,inst]:_instances){Q_UNUSED(id);delete inst;}_instances.clear();for(const auto id:ctx.active_instances)_instances.emplace(id,new MultiCountdownInstance());}
+ClockPluginInstance* MultiCountdownPluginFactory::instance(size_t idx){auto it=_instances.find(idx);if(it==_instances.end())it=_instances.emplace(idx,new MultiCountdownInstance()).first;return it->second;}
+void MultiCountdownPluginFactory::configure(QWidget* parent,size_t idx){Q_UNUSED(parent);if(auto*inst=qobject_cast<MultiCountdownInstance*>(instance(idx)))inst->startup();}
 #include "multi_countdown_plugin.moc"
