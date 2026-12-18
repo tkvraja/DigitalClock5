@@ -23,6 +23,7 @@ public:
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
     _label->setAlignment(Qt::AlignCenter);
+    _label->setAttribute(Qt::WA_TransparentForMouseEvents);
     _label->setStyleSheet("QLabel { color: #1687ff; background: transparent; "
                           "font: bold 42pt 'Segoe UI'; padding: 5px; }");
     auto* layout = new QVBoxLayout(this);
