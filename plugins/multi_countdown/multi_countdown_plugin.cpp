@@ -243,7 +243,7 @@ ClockPluginInstance* MultiCountdownPluginFactory::instance(size_t idx)
   auto it = _instances.find(idx);
   if (it == _instances.end())
     it = _instances.emplace(idx, new MultiCountdownInstance()).first;
-  return it->second.get();
+  return it->second;
 }
 
 void MultiCountdownPluginFactory::configure(QWidget* parent, size_t idx)
