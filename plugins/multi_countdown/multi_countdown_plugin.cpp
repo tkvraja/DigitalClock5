@@ -29,6 +29,10 @@
 #include <QScreen>
 #include <QKeySequence>
 #include <QMessageBox>
+#include <QKeySequenceEdit>
+#include <QLineEdit>
+#include <QColor>
+#include <QFont>
 #include <QHotkey>
 #include <algorithm>
 #include <array>
