@@ -4,6 +4,8 @@
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QSizeGrip>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
@@ -26,6 +28,10 @@ public:
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 2, 6, 2);
     layout->addWidget(_label);
+    auto* grip = new QSizeGrip(this);
+    grip->setFixedSize(14, 14);
+    layout->addWidget(grip, 0, Qt::AlignRight | Qt::AlignBottom);
+    setMinimumSize(100, 48);
     resize(220, 90);
     move(80 + (index % 3) * 230, 80 + (index / 3) * 110);
     setWindowTitle(QString("MultiCountdown %1").arg(index + 1));
@@ -40,8 +46,30 @@ public:
     _label->setText(h > 0 ? QString("%1:%2:%3").arg(h).arg(m, 2, 10, QLatin1Char('0')).arg(s, 2, 10, QLatin1Char('0'))
                           : QString("%1:%2").arg(seconds / 60).arg(s, 2, 10, QLatin1Char('0')));
   }
+protected:
+  void mousePressEvent(QMouseEvent* event) override
+  {
+    if (event->button() == Qt::LeftButton) {
+      _drag_offset = event->globalPosition().toPoint() - frameGeometry().topLeft();
+      event->accept();
+      return;
+    }
+    QWidget::mousePressEvent(event);
+  }
+
+  void mouseMoveEvent(QMouseEvent* event) override
+  {
+    if (event->buttons() & Qt::LeftButton) {
+      move(event->globalPosition().toPoint() - _drag_offset);
+      event->accept();
+      return;
+    }
+    QWidget::mouseMoveEvent(event);
+  }
+
 private:
   QLabel* _label;
+  QPoint _drag_offset;
 };
 
 struct TimerState {
