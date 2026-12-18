@@ -13,6 +13,7 @@ class MultiCountdownPluginFactory final : public ClockPlugin
   Q_PLUGIN_METADATA(IID ClockPlugin_IId FILE "multi_countdown.json")
   Q_INTERFACES(ClockPlugin)
 public:
+  ~MultiCountdownPluginFactory() override;
   void init(Context&& ctx) override;
   QString name() const override { return tr("MultiCountdown"); }
   QString description() const override {
