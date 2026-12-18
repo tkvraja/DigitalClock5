@@ -144,7 +144,11 @@ public:
   }
 
 public slots:
-  void startup() override { _panel->show(); for (auto& t : _timers) t.overlay->show(); }
+  void startup() override {
+    if (_tick) _tick->start();
+    _panel->show();
+    for (auto& t : _timers) t.overlay->show();
+  }
   void shutdown() override {
     if (_tick) _tick->stop();
     if (_panel) _panel->hide();
