@@ -224,20 +224,25 @@ private:
   std::array<TimerState, 5> _timers;
 };
 
-MultiCountdownPluginFactory::~MultiCountdownPluginFactory() = default;
+MultiCountdownPluginFactory::~MultiCountdownPluginFactory()
+{
+  for (auto& [id, inst] : _instances) { Q_UNUSED(id); delete inst; }
+  _instances.clear();
+}
 
 void MultiCountdownPluginFactory::init(Context&& ctx)
 {
+  for (auto& [id, inst] : _instances) { Q_UNUSED(id); delete inst; }
   _instances.clear();
   for (const auto id : ctx.active_instances)
-    _instances.emplace(id, std::make_unique<MultiCountdownInstance>());
+    _instances.emplace(id, new MultiCountdownInstance());
 }
 
 ClockPluginInstance* MultiCountdownPluginFactory::instance(size_t idx)
 {
   auto it = _instances.find(idx);
   if (it == _instances.end())
-    it = _instances.emplace(idx, std::make_unique<MultiCountdownInstance>()).first;
+    it = _instances.emplace(idx, new MultiCountdownInstance()).first;
   return it->second.get();
 }
 
