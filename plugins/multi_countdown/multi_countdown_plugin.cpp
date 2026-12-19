@@ -45,10 +45,13 @@ struct TimerOptions {
   QColor color = QColor("#1687ff");
   QColor background = Qt::transparent;
   QFont font = QFont("Segoe UI", 42, QFont::Bold);
-  QString sound;
+  QString sound, criticalSound;
   QString startKey, pauseKey, resetKey, showKey, hideKey;
   int volume = 80;
   int warningAt = 10;
+  int criticalAt = 10;
+  int criticalInterval = 1;
+  int autoResetDelay = 3;
   bool alwaysOnTop = true;
   bool countUpAfterZero = false;
   bool flashOnComplete = true;
@@ -56,6 +59,9 @@ struct TimerOptions {
   bool locked = false;
   bool hideOnComplete = false;
   bool useSound = false;
+  bool autoReset = false;
+  bool autoStartAfterReset = false;
+  bool criticalSoundEnabled = false;
 };
 
 class TimerOverlay final : public QWidget {
@@ -85,7 +91,12 @@ public:
       txt = QString("%1:%2:%3:%4").arg(safe/86400, 2, 10, QLatin1Char('0')).arg((safe/3600)%24, 2, 10, QLatin1Char('0')).arg((safe/60)%60, 2, 10, QLatin1Char('0')).arg(safe%60, 2, 10, QLatin1Char('0'));
     else txt = QString("%1:%2").arg(safe/60).arg(safe%60, 2, 10, QLatin1Char('0'));
     _label->setText(txt);
-    QFont f=o.font; _label->setFont(f);
+    QFont f=o.font;
+    const qreal base = std::max(10, f.pointSize());
+    const qreal byHeight = base * std::max(0.45, height() / 90.0);
+    const qreal byWidth = std::max(10.0, width() / std::max(2.0, txt.size() * 0.66));
+    f.setPointSizeF(std::max(10.0, std::min(byHeight, byWidth)));
+    _label->setFont(f);
     _label->setStyleSheet(QString("QLabel { color:%1; background:transparent; padding:5px; }").arg((warning ? QColor(Qt::red) : o.color).name(QColor::HexArgb)));
     setStyleSheet(QString("QWidget { background-color:%1; }").arg(o.background.name(QColor::HexArgb)));
     setWindowFlag(Qt::WindowStaysOnTopHint, o.alwaysOnTop);
@@ -117,6 +128,10 @@ struct TimerState {
   std::array<std::unique_ptr<QHotkey>,5> hotkeys;
   std::unique_ptr<QMediaPlayer> player;
   std::unique_ptr<QAudioOutput> audio;
+  std::unique_ptr<QMediaPlayer> criticalPlayer;
+  std::unique_ptr<QAudioOutput> criticalAudio;
+  qint64 nextCriticalAt = 0;
+  qint64 autoResetDeadline = 0;
 };
 }
 
@@ -140,6 +155,8 @@ public:
       t.overlay=new TimerOverlay(i); t.overlay->setLocked(t.opt.locked);
       t.player=std::make_unique<QMediaPlayer>(); t.audio=std::make_unique<QAudioOutput>();
       t.player->setAudioOutput(t.audio.get()); t.audio->setVolume(t.opt.volume/100.0);
+      t.criticalPlayer=std::make_unique<QMediaPlayer>(); t.criticalAudio=std::make_unique<QAudioOutput>();
+      t.criticalPlayer->setAudioOutput(t.criticalAudio.get()); t.criticalAudio->setVolume(t.opt.volume/100.0);
       auto* row=new QHBoxLayout();
       t.nameLabel=new QLabel(t.opt.name.isEmpty()?tr("Timer %1").arg(i+1):t.opt.name);
       row->addWidget(t.nameLabel);
@@ -160,6 +177,7 @@ public:
       });
       t.remaining=t.duration; render(i); registerHotkeys(i); t.overlay->show();
     }
+    _clock.start();
     _tick=new QTimer(this);_tick->setInterval(100);connect(_tick,&QTimer::timeout,this,[this]{updateTimers();});_tick->start();
     _panel->resize(1040,330);
   }
@@ -176,7 +194,10 @@ private:
     t.opt.name=s.value(key(i,"name"),QString("Timer %1").arg(i+1)).toString();
     t.opt.format=s.value(key(i,"format"),"MM:SS").toString();t.opt.color=QColor(s.value(key(i,"color"),"#1687ff").toString());
     t.opt.background=QColor(s.value(key(i,"background"),"transparent").toString());t.opt.font.fromString(s.value(key(i,"font"),t.opt.font.toString()).toString());
-    t.opt.sound=s.value(key(i,"sound")).toString();t.opt.volume=s.value(key(i,"volume"),80).toInt();
+    t.opt.sound=s.value(key(i,"sound")).toString();t.opt.criticalSound=s.value(key(i,"criticalSound")).toString();t.opt.volume=s.value(key(i,"volume"),80).toInt();
+    t.opt.criticalAt=s.value(key(i,"criticalAt"),10).toInt();t.opt.criticalInterval=s.value(key(i,"criticalInterval"),1).toInt();
+    t.opt.autoReset=s.value(key(i,"autoReset"),false).toBool();t.opt.autoResetDelay=s.value(key(i,"autoResetDelay"),3).toInt();
+    t.opt.autoStartAfterReset=s.value(key(i,"autoStartAfterReset"),false).toBool();t.opt.criticalSoundEnabled=s.value(key(i,"criticalSoundEnabled"),false).toBool();
     t.opt.warningAt=s.value(key(i,"warning"),10).toInt();t.opt.alwaysOnTop=s.value(key(i,"top"),true).toBool();
     t.opt.countUpAfterZero=s.value(key(i,"countup"),false).toBool();t.opt.flashOnComplete=s.value(key(i,"flash"),true).toBool();
     t.opt.clickThrough=s.value(key(i,"clickthrough"),false).toBool();t.opt.locked=s.value(key(i,"locked"),false).toBool();
@@ -189,7 +210,10 @@ private:
     QSettings s("DigitalClock5","MultiCountdown");
     s.setValue(key(i,"duration"),t.duration);s.setValue(key(i,"remaining"),t.remaining);s.setValue(key(i,"name"),t.opt.name);
     s.setValue(key(i,"format"),t.opt.format);s.setValue(key(i,"color"),t.opt.color.name(QColor::HexArgb));s.setValue(key(i,"background"),t.opt.background.name(QColor::HexArgb));
-    s.setValue(key(i,"font"),t.opt.font.toString());s.setValue(key(i,"sound"),t.opt.sound);s.setValue(key(i,"volume"),t.opt.volume);
+    s.setValue(key(i,"font"),t.opt.font.toString());s.setValue(key(i,"sound"),t.opt.sound);s.setValue(key(i,"criticalSound"),t.opt.criticalSound);s.setValue(key(i,"volume"),t.opt.volume);
+    s.setValue(key(i,"criticalAt"),t.opt.criticalAt);s.setValue(key(i,"criticalInterval"),t.opt.criticalInterval);
+    s.setValue(key(i,"autoReset"),t.opt.autoReset);s.setValue(key(i,"autoResetDelay"),t.opt.autoResetDelay);
+    s.setValue(key(i,"autoStartAfterReset"),t.opt.autoStartAfterReset);s.setValue(key(i,"criticalSoundEnabled"),t.opt.criticalSoundEnabled);
     s.setValue(key(i,"warning"),t.opt.warningAt);s.setValue(key(i,"top"),t.opt.alwaysOnTop);s.setValue(key(i,"countup"),t.opt.countUpAfterZero);
     s.setValue(key(i,"flash"),t.opt.flashOnComplete);s.setValue(key(i,"clickthrough"),t.opt.clickThrough);s.setValue(key(i,"locked"),t.opt.locked);s.setValue(key(i,"hidecomplete"),t.opt.hideOnComplete);
     s.setValue(key(i,"startkey"),t.opt.startKey);s.setValue(key(i,"pausekey"),t.opt.pauseKey);s.setValue(key(i,"resetkey"),t.opt.resetKey);s.setValue(key(i,"showkey"),t.opt.showKey);s.setValue(key(i,"hidekey"),t.opt.hideKey);
@@ -207,6 +231,14 @@ private:
     connect(font,&QPushButton::clicked,&d,[&]{bool ok=false;auto f=QFontDialog::getFont(&ok,t.opt.font,&d);if(ok){t.opt.font=f;font->setText(f.family()+" "+QString::number(f.pointSize()));}});
     auto* sound=new QLineEdit(t.opt.sound);auto* browse=new QPushButton(tr("Browse…"));auto* soundRow=new QWidget;auto* sh=new QHBoxLayout(soundRow);sh->setContentsMargins(0,0,0,0);sh->addWidget(sound);sh->addWidget(browse);form->addRow(tr("Completion sound"),soundRow);
     connect(browse,&QPushButton::clicked,&d,[&]{auto f=QFileDialog::getOpenFileName(&d,tr("Select sound"),QDir::homePath(),tr("Audio (*.wav *.mp3 *.ogg *.flac *.m4a)"));if(!f.isEmpty())sound->setText(f);});
+    auto* criticalSound=new QLineEdit(t.opt.criticalSound);auto* criticalBrowse=new QPushButton(tr("Browse…"));auto* criticalRow=new QWidget;auto* ch=new QHBoxLayout(criticalRow);ch->setContentsMargins(0,0,0,0);ch->addWidget(criticalSound);ch->addWidget(criticalBrowse);form->addRow(tr("Critical tick sound"),criticalRow);
+    connect(criticalBrowse,&QPushButton::clicked,&d,[&]{auto f=QFileDialog::getOpenFileName(&d,tr("Select critical sound"),QDir::homePath(),tr("Audio (*.wav *.mp3 *.ogg *.flac *.m4a)"));if(!f.isEmpty())criticalSound->setText(f);});
+    auto* criticalEnabled=new QCheckBox;criticalEnabled->setChecked(t.opt.criticalSoundEnabled);form->addRow(tr("Enable repeating critical sound"),criticalEnabled);
+    auto* criticalAt=new QSpinBox;criticalAt->setRange(1,3600);criticalAt->setValue(t.opt.criticalAt);form->addRow(tr("Critical threshold (seconds)"),criticalAt);
+    auto* criticalInterval=new QSpinBox;criticalInterval->setRange(1,60);criticalInterval->setValue(t.opt.criticalInterval);form->addRow(tr("Critical repeat interval (seconds)"),criticalInterval);
+    auto* autoReset=new QCheckBox;autoReset->setChecked(t.opt.autoReset);form->addRow(tr("Automatically reset on completion"),autoReset);
+    auto* autoResetDelay=new QSpinBox;autoResetDelay->setRange(0,3600);autoResetDelay->setValue(t.opt.autoResetDelay);form->addRow(tr("Auto-reset delay (seconds)"),autoResetDelay);
+    auto* autoStart=new QCheckBox;autoStart->setChecked(t.opt.autoStartAfterReset);form->addRow(tr("Start automatically after reset"),autoStart);
     auto* volume=new QSlider(Qt::Horizontal);volume->setRange(0,100);volume->setValue(t.opt.volume);form->addRow(tr("Sound volume"),volume);
     auto* warning=new QSpinBox;warning->setRange(0,3600);warning->setValue(t.opt.warningAt);form->addRow(tr("Warning threshold (seconds)"),warning);
     auto* top=new QCheckBox;top->setChecked(t.opt.alwaysOnTop);form->addRow(tr("Always on top"),top);
@@ -219,9 +251,12 @@ private:
     auto* startK=keyEdit(tr("Start shortcut"),t.opt.startKey);auto* pauseK=keyEdit(tr("Pause shortcut"),t.opt.pauseKey);auto* resetK=keyEdit(tr("Reset shortcut"),t.opt.resetKey);auto* showK=keyEdit(tr("Show shortcut"),t.opt.showKey);auto* hideK=keyEdit(tr("Hide shortcut"),t.opt.hideKey);
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(buttons);connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     if(d.exec()!=QDialog::Accepted)return;
-    t.opt.name=name->text();t.nameLabel->setText(t.opt.name);t.opt.format=format->currentText();t.opt.sound=sound->text();t.opt.volume=volume->value();t.opt.warningAt=warning->value();t.opt.alwaysOnTop=top->isChecked();t.opt.clickThrough=click->isChecked();t.opt.locked=lock->isChecked();t.opt.countUpAfterZero=countup->isChecked();t.opt.flashOnComplete=flash->isChecked();t.opt.hideOnComplete=hide->isChecked();
+    t.opt.name=name->text();t.nameLabel->setText(t.opt.name);t.opt.format=format->currentText();t.opt.sound=sound->text();t.opt.criticalSound=criticalSound->text();
+    t.opt.criticalSoundEnabled=criticalEnabled->isChecked();t.opt.criticalAt=criticalAt->value();t.opt.criticalInterval=criticalInterval->value();
+    t.opt.autoReset=autoReset->isChecked();t.opt.autoResetDelay=autoResetDelay->value();t.opt.autoStartAfterReset=autoStart->isChecked();
+    t.opt.volume=volume->value();t.opt.warningAt=warning->value();t.opt.alwaysOnTop=top->isChecked();t.opt.clickThrough=click->isChecked();t.opt.locked=lock->isChecked();t.opt.countUpAfterZero=countup->isChecked();t.opt.flashOnComplete=flash->isChecked();t.opt.hideOnComplete=hide->isChecked();
     t.opt.startKey=startK->keySequence().toString();t.opt.pauseKey=pauseK->keySequence().toString();t.opt.resetKey=resetK->keySequence().toString();t.opt.showKey=showK->keySequence().toString();t.opt.hideKey=hideK->keySequence().toString();
-    t.audio->setVolume(t.opt.volume/100.0);t.overlay->setLocked(t.opt.locked);render(i);registerHotkeys(i);saveState(i,t);
+    t.audio->setVolume(t.opt.volume/100.0);t.criticalAudio->setVolume(t.opt.volume/100.0);t.overlay->setLocked(t.opt.locked);render(i);registerHotkeys(i);saveState(i,t);
   }
   void registerHotkeys(int i){
     auto&t=_timers[static_cast<size_t>(i)];for(auto&h:t.hotkeys)h.reset();
@@ -232,12 +267,38 @@ private:
     }
   }
   void playSound(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.opt.sound.isEmpty())return;t.player->stop();t.player->setSource(QUrl::fromLocalFile(t.opt.sound));t.player->play();}
+  void playCriticalSound(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.opt.criticalSound.isEmpty())return;t.criticalPlayer->stop();t.criticalPlayer->setSource(QUrl::fromLocalFile(t.opt.criticalSound));t.criticalPlayer->play();}
   void render(int i){auto&t=_timers[static_cast<size_t>(i)];const bool warn=t.running&&t.remaining<=t.opt.warningAt;t.overlay->display(t.remaining,t.opt,warn);if(t.remaining==0&&t.opt.hideOnComplete)t.overlay->hide();}
   void startTimer(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.running)return;if(t.remaining<=0&&!t.opt.countUpAfterZero)return;t.elapsed.start();t.running=true;t.completed=false;t.status->setText(tr("Running"));}
   void pauseTimer(int i){auto&t=_timers[static_cast<size_t>(i)];if(!t.running)return;t.elapsedBeforePause+=t.elapsed.elapsed();t.running=false;t.status->setText(tr("Paused"));saveState(i,t);}
-  void resetTimer(int i){auto&t=_timers[static_cast<size_t>(i)];t.running=false;t.completed=false;t.elapsedBeforePause=0;t.remaining=t.duration;t.status->setText(tr("Ready"));render(i);saveState(i,t);}
-  void updateTimers(){for(int i=0;i<5;++i){auto&t=_timers[static_cast<size_t>(i)];if(!t.running)continue;const qint64 elapsed=t.elapsedBeforePause+t.elapsed.elapsed();const qint64 delta=elapsed/1000;t.remaining=t.opt.countUpAfterZero?std::max<qint64>(0,t.duration-delta):std::max<qint64>(0,t.duration-delta);if(t.opt.countUpAfterZero&&delta>t.duration)t.remaining=-(delta-t.duration);render(i);if(t.remaining<=0&&!t.opt.countUpAfterZero){t.running=false;t.completed=true;t.status->setText(tr("Complete"));playSound(i);saveState(i,t);}}}
-  QWidget* _panel=nullptr;QTimer* _tick=nullptr;std::array<TimerState,5> _timers;
+  void resetTimer(int i){auto&t=_timers[static_cast<size_t>(i)];t.running=false;t.completed=false;t.autoResetDeadline=0;t.nextCriticalAt=0;t.elapsedBeforePause=0;t.remaining=t.duration;t.status->setText(tr("Ready"));render(i);saveState(i,t);}
+  void updateTimers(){
+    for(int i=0;i<5;++i){
+      auto&t=_timers[static_cast<size_t>(i)];
+      if(t.completed && t.opt.autoReset && t.autoResetDeadline>0 && _clock.elapsed()>=t.autoResetDeadline){
+        const bool restart=t.opt.autoStartAfterReset;
+        resetTimer(i);
+        if(restart)startTimer(i);
+      }
+      if(!t.running)continue;
+      const qint64 elapsed=t.elapsedBeforePause+t.elapsed.elapsed();
+      const qint64 delta=elapsed/1000;
+      t.remaining=t.duration-delta;
+      if(t.remaining>0 && t.opt.criticalSoundEnabled && t.remaining<=t.opt.criticalAt && !t.opt.criticalSound.isEmpty()){
+        if(t.nextCriticalAt==0 || _clock.elapsed()>=t.nextCriticalAt){
+          playCriticalSound(i);
+          t.nextCriticalAt=_clock.elapsed()+t.opt.criticalInterval*1000LL;
+        }
+      } else if(t.remaining>t.opt.criticalAt) t.nextCriticalAt=0;
+      render(i);
+      if(t.remaining<=0 && !t.opt.countUpAfterZero){
+        t.remaining=0;t.running=false;t.completed=true;t.status->setText(tr("Complete"));
+        t.autoResetDeadline=t.opt.autoReset?_clock.elapsed()+t.opt.autoResetDelay*1000LL:0;
+        playSound(i);saveState(i,t);
+      }
+    }
+  }
+  QWidget* _panel=nullptr;QTimer* _tick=nullptr;QElapsedTimer _clock;std::array<TimerState,5> _timers;
 };
 
 MultiCountdownPluginFactory::~MultiCountdownPluginFactory(){for(auto&[id,inst]:_instances){Q_UNUSED(id);delete inst;}_instances.clear();}
