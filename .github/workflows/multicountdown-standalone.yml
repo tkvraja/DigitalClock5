@@ -23,9 +23,17 @@ jobs:
         run: cmake -S standalone -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
         run: cmake --build build --config Release --parallel
-      - name: Upload executable
+      - name: Deploy Qt runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path deploy | Out-Null
+          windeployqt --release --compiler-runtime --no-translations --dir deploy build/Release/MultiCountdown.exe
+          if (-not (Test-Path deploy/Qt6Widgets.dll)) {
+            throw "Qt deployment failed: Qt6Widgets.dll was not copied."
+          }
+      - name: Upload portable application folder
         uses: actions/upload-artifact@v4
         with:
-          name: MultiCountdown-Windows-x64-Milestone-1
-          path: build/Release/MultiCountdown.exe
+          name: MultiCountdown-Windows-x64-Milestone-1-Qt-Deploy
+          path: deploy/
           if-no-files-found: error
