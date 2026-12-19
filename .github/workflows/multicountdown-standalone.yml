@@ -1,0 +1,31 @@
+name: MultiCountdown Standalone Windows Build
+on:
+  push:
+    branches: ["standalone/milestone-1"]
+    paths:
+      - "standalone/**"
+      - ".github/workflows/multicountdown-standalone.yml"
+  workflow_dispatch:
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: "qtmultimedia"
+      - name: Configure
+        run: cmake -S standalone -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiCountdown-Windows-x64-Milestone-1
+          path: build/Release/MultiCountdown.exe
+          if-no-files-found: error
