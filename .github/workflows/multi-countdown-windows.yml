@@ -56,3 +56,5 @@ jobs:
           name: MultiCountdown-Windows-x64
           path: package/**
           if-no-files-found: error
+
+# Rebuild trigger for latest MultiCountdown source changes.
