@@ -36,7 +36,7 @@ public:
     }
     void setTime(qint64 milliseconds) {
         const qint64 seconds = std::max<qint64>(0, (milliseconds + 999) / 1000);
-        _label->setText(QString("%1:%2").arg(seconds / 60, 2, 10, QChar('0')).arg(seconds % 60, 2, 10, QChar('0')));
+        _label->setText(QString("%1:%2").arg(seconds / 60, 2, 10, QChar(u'0')).arg(seconds % 60, 2, 10, QChar(u'0')));
     }
     void setDigitSize(int points) {
         QFont f = _label->font();
@@ -226,7 +226,7 @@ private:
     }
     void render(int i) {
         auto& t = _timers[static_cast<size_t>(i)];
-        t.remainingLabel->setText(QString("%1:%2").arg(t.remainingMs / 60000, 2, 10, QChar('0')).arg((t.remainingMs / 1000) % 60, 2, 10, QChar('0')));
+        t.remainingLabel->setText(QString("%1:%2").arg(t.remainingMs / 60000, 2, 10, QChar(u'0')).arg((t.remainingMs / 1000) % 60, 2, 10, QChar(u'0')));
         t.display->setTime(t.remainingMs);
     }
     void tick() {
