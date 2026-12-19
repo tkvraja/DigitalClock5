@@ -301,8 +301,20 @@ private:
   QWidget* _panel=nullptr;QTimer* _tick=nullptr;QElapsedTimer _clock;std::array<TimerState,5> _timers;
 };
 
-MultiCountdownPluginFactory::~MultiCountdownPluginFactory(){for(auto&[id,inst]:_instances){Q_UNUSED(id);delete inst;}_instances.clear();}
-void MultiCountdownPluginFactory::init(Context&& ctx){for(auto&[id,inst]:_instances){Q_UNUSED(id);delete inst;}_instances.clear();for(const auto id:ctx.active_instances)_instances.emplace(id,new MultiCountdownInstance());}
-ClockPluginInstance* MultiCountdownPluginFactory::instance(size_t idx){auto it=_instances.find(idx);if(it==_instances.end())it=_instances.emplace(idx,new MultiCountdownInstance()).first;return it->second;}
-void MultiCountdownPluginFactory::configure(QWidget* parent,size_t idx){Q_UNUSED(parent);if(auto*inst=qobject_cast<MultiCountdownInstance*>(instance(idx)))inst->startup();}
+MultiCountdownPluginFactory::~MultiCountdownPluginFactory(){delete _sharedInstance;_sharedInstance=nullptr;}
+void MultiCountdownPluginFactory::init(Context&& ctx){
+  Q_UNUSED(ctx);
+  delete _sharedInstance;
+  _sharedInstance=nullptr;
+  _sharedId.reset();
+}
+ClockPluginInstance* MultiCountdownPluginFactory::instance(size_t idx){
+  if(!_sharedInstance){_sharedInstance=new MultiCountdownInstance();_sharedId=idx;}
+  return (_sharedId && *_sharedId==idx)?_sharedInstance:nullptr;
+}
+void MultiCountdownPluginFactory::configure(QWidget* parent,size_t idx){
+  Q_UNUSED(parent);
+  if(!_sharedInstance){_sharedInstance=new MultiCountdownInstance();_sharedId=idx;}
+  if(_sharedId && *_sharedId==idx)_sharedInstance->startup();
+}
 #include "multi_countdown_plugin.moc"
