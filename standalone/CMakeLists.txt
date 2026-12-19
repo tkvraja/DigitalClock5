@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.24)
+project(MultiCountdown VERSION 0.1.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets)
+qt_standard_project_setup()
+qt_add_executable(MultiCountdown WIN32
+    src/main.cpp
+)
+target_link_libraries(MultiCountdown PRIVATE Qt6::Widgets)
+target_compile_definitions(MultiCountdown PRIVATE QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
+if(MSVC)
+  target_compile_options(MultiCountdown PRIVATE /W4 /permissive-)
+else()
+  target_compile_options(MultiCountdown PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+install(TARGETS MultiCountdown RUNTIME DESTINATION .)
