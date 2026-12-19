@@ -4,6 +4,9 @@
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QStackedLayout>
+#include "common/skin_manager.hpp"
+#include "skinned_widget.hpp"
 #include <QMouseEvent>
 #include <QSizeGrip>
 #include <QPushButton>
@@ -42,6 +45,7 @@ namespace {
 struct TimerOptions {
   QString name;
   QString format = "MM:SS";
+  QString skinId;
   QColor color = QColor("#1687ff");
   QColor background = Qt::transparent;
   QFont font = QFont("Segoe UI", 42, QFont::Bold);
@@ -66,14 +70,19 @@ struct TimerOptions {
 
 class TimerOverlay final : public QWidget {
 public:
-  explicit TimerOverlay(int index) : QWidget(nullptr), _label(new QLabel("00:60", this)) {
+  explicit TimerOverlay(int index) : QWidget(nullptr), _label(new QLabel("00:60", this)), _skinDigits(new SkinnedTextWidget(this)) {
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
     setAttribute(Qt::WA_TranslucentBackground);
     _label->setAlignment(Qt::AlignCenter);
     _label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    _skinDigits->setAttribute(Qt::WA_TransparentForMouseEvents);
+    _skinDigits->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(5, 2, 5, 2);
-    layout->addWidget(_label);
+    _stack = new QStackedLayout;
+    _stack->addWidget(_label);
+    _stack->addWidget(_skinDigits);
+    layout->addLayout(_stack);
     _grip = new QSizeGrip(this);
     _grip->setFixedSize(14, 14);
     layout->addWidget(_grip, 0, Qt::AlignRight | Qt::AlignBottom);
@@ -91,6 +100,7 @@ public:
       txt = QString("%1:%2:%3:%4").arg(safe/86400, 2, 10, QLatin1Char('0')).arg((safe/3600)%24, 2, 10, QLatin1Char('0')).arg((safe/60)%60, 2, 10, QLatin1Char('0')).arg(safe%60, 2, 10, QLatin1Char('0'));
     else txt = QString("%1:%2").arg(safe/60).arg(safe%60, 2, 10, QLatin1Char('0'));
     _label->setText(txt);
+    _skinDigits->drawText(txt, {});
     QFont f=o.font;
     const qreal base = std::max(10, f.pointSize());
     const qreal byHeight = base * std::max(0.45, height() / 90.0);
@@ -98,6 +108,7 @@ public:
     f.setPointSizeF(std::max(10.0, std::min(byHeight, byWidth)));
     _label->setFont(f);
     _label->setStyleSheet(QString("QLabel { color:%1; background:transparent; padding:5px; }").arg((warning ? QColor(Qt::red) : o.color).name(QColor::HexArgb)));
+    _stack->setCurrentWidget(_activeSkin ? static_cast<QWidget*>(_skinDigits) : static_cast<QWidget*>(_label));
     setStyleSheet(QString("QWidget { background-color:%1; }").arg(o.background.name(QColor::HexArgb)));
     setWindowFlag(Qt::WindowStaysOnTopHint, o.alwaysOnTop);
     setAttribute(Qt::WA_TransparentForMouseEvents, o.clickThrough);
@@ -115,8 +126,9 @@ protected:
   }
 public:
   void setLocked(bool v) { _locked=v; }
+  void setSkin(std::shared_ptr<Skin> skin) { _activeSkin = static_cast<bool>(skin); _skinDigits->setSkin(std::move(skin)); _stack->setCurrentWidget(_activeSkin ? static_cast<QWidget*>(_skinDigits) : static_cast<QWidget*>(_label)); }
 private:
-  QLabel* _label; QSizeGrip* _grip; QPoint _drag; bool _locked=false;
+  QLabel* _label; SkinnedTextWidget* _skinDigits; QStackedLayout* _stack; QSizeGrip* _grip; QPoint _drag; bool _locked=false; bool _activeSkin=false;
 };
 
 struct TimerState {
@@ -135,9 +147,10 @@ struct TimerState {
 };
 }
 
-class MultiCountdownInstance final : public ClockPluginInstance {
+class MultiCountdownInstance final : public ClockPluginInstance, public SkinSystemAccess {
   Q_OBJECT
 public:
+  void init(const SkinManager* manager) override { _skinManager = manager; }
   explicit MultiCountdownInstance(QObject* parent=nullptr) : ClockPluginInstance(parent) {
     _panel=new QWidget(nullptr); _panel->setWindowTitle(tr("MultiCountdown — Operator Panel"));
     auto* root=new QVBoxLayout(_panel);
@@ -183,7 +196,7 @@ public:
   }
   ~MultiCountdownInstance() override { shutdown(); delete _panel; for(auto&t:_timers)delete t.overlay; }
 public slots:
-  void startup() override {if(_tick)_tick->start();_panel->show();for(auto&t:_timers)if(!t.opt.hideOnComplete||!t.completed)t.overlay->show();}
+  void startup() override {if(_tick)_tick->start();for(int i=0;i<5;++i)applySkin(i);_panel->show();for(auto&t:_timers)if(!t.opt.hideOnComplete||!t.completed)t.overlay->show();}
   void shutdown() override {if(_tick)_tick->stop();if(_panel)_panel->hide();for(int i=0;i<5;++i){auto&t=_timers[static_cast<size_t>(i)];saveState(i,t);t.running=false;if(t.overlay)t.overlay->hide();for(auto&h:t.hotkeys)h.reset();}}
   void update(const QDateTime&) override {}
 private:
@@ -192,7 +205,7 @@ private:
     QSettings s("DigitalClock5","MultiCountdown");
     t.duration=s.value(key(i,"duration"),60).toLongLong();t.remaining=s.value(key(i,"remaining"),t.duration).toLongLong();
     t.opt.name=s.value(key(i,"name"),QString("Timer %1").arg(i+1)).toString();
-    t.opt.format=s.value(key(i,"format"),"MM:SS").toString();t.opt.color=QColor(s.value(key(i,"color"),"#1687ff").toString());
+    t.opt.format=s.value(key(i,"format"),"MM:SS").toString();t.opt.skinId=s.value(key(i,"skin"),"").toString();t.opt.color=QColor(s.value(key(i,"color"),"#1687ff").toString());
     t.opt.background=QColor(s.value(key(i,"background"),"transparent").toString());t.opt.font.fromString(s.value(key(i,"font"),t.opt.font.toString()).toString());
     t.opt.sound=s.value(key(i,"sound")).toString();t.opt.criticalSound=s.value(key(i,"criticalSound")).toString();t.opt.volume=s.value(key(i,"volume"),80).toInt();
     t.opt.criticalAt=s.value(key(i,"criticalAt"),10).toInt();t.opt.criticalInterval=s.value(key(i,"criticalInterval"),1).toInt();
@@ -209,7 +222,7 @@ private:
   void saveState(int i,const TimerState&t){
     QSettings s("DigitalClock5","MultiCountdown");
     s.setValue(key(i,"duration"),t.duration);s.setValue(key(i,"remaining"),t.remaining);s.setValue(key(i,"name"),t.opt.name);
-    s.setValue(key(i,"format"),t.opt.format);s.setValue(key(i,"color"),t.opt.color.name(QColor::HexArgb));s.setValue(key(i,"background"),t.opt.background.name(QColor::HexArgb));
+    s.setValue(key(i,"format"),t.opt.format);s.setValue(key(i,"skin"),t.opt.skinId);s.setValue(key(i,"color"),t.opt.color.name(QColor::HexArgb));s.setValue(key(i,"background"),t.opt.background.name(QColor::HexArgb));
     s.setValue(key(i,"font"),t.opt.font.toString());s.setValue(key(i,"sound"),t.opt.sound);s.setValue(key(i,"criticalSound"),t.opt.criticalSound);s.setValue(key(i,"volume"),t.opt.volume);
     s.setValue(key(i,"criticalAt"),t.opt.criticalAt);s.setValue(key(i,"criticalInterval"),t.opt.criticalInterval);
     s.setValue(key(i,"autoReset"),t.opt.autoReset);s.setValue(key(i,"autoResetDelay"),t.opt.autoResetDelay);
@@ -223,6 +236,9 @@ private:
     auto&t=_timers[static_cast<size_t>(i)]; QDialog d(_panel);d.setWindowTitle(tr("Timer %1 settings").arg(i+1));auto* form=new QFormLayout(&d);
     auto* name=new QLineEdit(t.opt.name);form->addRow(tr("Timer name"),name);
     auto* format=new QComboBox();format->addItems({"Seconds","MM:SS","HH:MM:SS","DD:HH:MM:SS"});format->setCurrentText(t.opt.format);form->addRow(tr("Display format"),format);
+    auto* skin=new QComboBox(); skin->addItem(tr("Use font"), QString());
+    if(_skinManager) for(const auto& info : _skinManager->infoList()) skin->addItem(info.name, info.id);
+    const int skinIndex=skin->findData(t.opt.skinId); if(skinIndex>=0) skin->setCurrentIndex(skinIndex); form->addRow(tr("DigitalClock5 skin"),skin);
     auto* color=new QPushButton(t.opt.color.name());form->addRow(tr("Digit colour"),color);
     connect(color,&QPushButton::clicked,&d,[&]{auto c=QColorDialog::getColor(t.opt.color,&d);if(c.isValid()){t.opt.color=c;color->setText(c.name());}});
     auto* bg=new QPushButton(t.opt.background.name(QColor::HexArgb));form->addRow(tr("Background colour"),bg);
@@ -251,12 +267,19 @@ private:
     auto* startK=keyEdit(tr("Start shortcut"),t.opt.startKey);auto* pauseK=keyEdit(tr("Pause shortcut"),t.opt.pauseKey);auto* resetK=keyEdit(tr("Reset shortcut"),t.opt.resetKey);auto* showK=keyEdit(tr("Show shortcut"),t.opt.showKey);auto* hideK=keyEdit(tr("Hide shortcut"),t.opt.hideKey);
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(buttons);connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     if(d.exec()!=QDialog::Accepted)return;
-    t.opt.name=name->text();t.nameLabel->setText(t.opt.name);t.opt.format=format->currentText();t.opt.sound=sound->text();t.opt.criticalSound=criticalSound->text();
+    t.opt.name=name->text();t.nameLabel->setText(t.opt.name);t.opt.format=format->currentText();t.opt.skinId=skin->currentData().toString();t.opt.sound=sound->text();t.opt.criticalSound=criticalSound->text();
     t.opt.criticalSoundEnabled=criticalEnabled->isChecked();t.opt.criticalAt=criticalAt->value();t.opt.criticalInterval=criticalInterval->value();
     t.opt.autoReset=autoReset->isChecked();t.opt.autoResetDelay=autoResetDelay->value();t.opt.autoStartAfterReset=autoStart->isChecked();
     t.opt.volume=volume->value();t.opt.warningAt=warning->value();t.opt.alwaysOnTop=top->isChecked();t.opt.clickThrough=click->isChecked();t.opt.locked=lock->isChecked();t.opt.countUpAfterZero=countup->isChecked();t.opt.flashOnComplete=flash->isChecked();t.opt.hideOnComplete=hide->isChecked();
     t.opt.startKey=startK->keySequence().toString();t.opt.pauseKey=pauseK->keySequence().toString();t.opt.resetKey=resetK->keySequence().toString();t.opt.showKey=showK->keySequence().toString();t.opt.hideKey=hideK->keySequence().toString();
-    t.audio->setVolume(t.opt.volume/100.0);t.criticalAudio->setVolume(t.opt.volume/100.0);t.overlay->setLocked(t.opt.locked);render(i);registerHotkeys(i);saveState(i,t);
+    t.audio->setVolume(t.opt.volume/100.0);t.criticalAudio->setVolume(t.opt.volume/100.0);t.overlay->setLocked(t.opt.locked);applySkin(i);render(i);registerHotkeys(i);saveState(i,t);
+  }
+  void applySkin(int i){
+    auto& t=_timers[static_cast<size_t>(i)];
+    if(!_skinManager || t.opt.skinId.isEmpty()){t.overlay->setSkin({});return;}
+    auto loaded=_skinManager->load(t.opt.skinId);
+    if(loaded) t.overlay->setSkin(std::shared_ptr<Skin>(std::move(loaded)));
+    else t.overlay->setSkin({});
   }
   void registerHotkeys(int i){
     auto&t=_timers[static_cast<size_t>(i)];for(auto&h:t.hotkeys)h.reset();
@@ -298,6 +321,7 @@ private:
       }
     }
   }
+  const SkinManager* _skinManager=nullptr;
   QWidget* _panel=nullptr;QTimer* _tick=nullptr;QElapsedTimer _clock;std::array<TimerState,5> _timers;
 };
 
