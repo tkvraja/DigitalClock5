@@ -9,7 +9,6 @@ qt_add_executable(MultiCountdown WIN32
     src/main.cpp
 )
 target_link_libraries(MultiCountdown PRIVATE Qt6::Widgets)
-target_compile_definitions(MultiCountdown PRIVATE QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 if(MSVC)
   target_compile_options(MultiCountdown PRIVATE /W4 /permissive-)
 else()
