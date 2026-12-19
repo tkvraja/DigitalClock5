@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplep/install-qt-action@v4
         with:
           version: "6.10.3"
           host: windows
@@ -28,8 +28,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path deploy | Out-Null
           windeployqt --release --compiler-runtime --no-translations --dir deploy build/Release/MultiCountdown.exe
+          Copy-Item build/Release/MultiCountdown.exe deploy/MultiCountdown.exe
           if (-not (Test-Path deploy/Qt6Widgets.dll)) {
             throw "Qt deployment failed: Qt6Widgets.dll was not copied."
+          }
+          if (-not (Test-Path deploy/MultiCountdown.exe)) {
+            throw "Qt deployment failed: MultiCountdown.exe was not copied."
           }
       - name: Upload portable application folder
         uses: actions/upload-artifact@v4
