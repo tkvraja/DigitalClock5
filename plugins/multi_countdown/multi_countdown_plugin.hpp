@@ -3,6 +3,7 @@
 
 #include "plugin/clock_plugin.hpp"
 #include <map>
+#include <optional>
 
 class MultiCountdownInstance;
 
@@ -22,5 +23,6 @@ public:
   void configure(QWidget* parent, size_t idx) override;
 
 private:
-  std::map<size_t, MultiCountdownInstance*> _instances;
+  MultiCountdownInstance* _sharedInstance = nullptr;
+  std::optional<size_t> _sharedId;
 };
