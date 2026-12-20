@@ -68,12 +68,13 @@ struct TimerOptions {
   bool autoReset = false;
   bool autoStartAfterReset = false;
   bool criticalSoundEnabled = false;
+  bool visible = false;
 };
 
 class TimerOverlay final : public QWidget {
 public:
   explicit TimerOverlay(int index) : QWidget(nullptr), _label(new QLabel("00:60", this)), _skinDigits(new SkinnedTextWidget(this)) {
-    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
     _label->setAlignment(Qt::AlignCenter);
     _label->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -112,7 +113,6 @@ public:
     _label->setStyleSheet(QString("QLabel { color:%1; background:transparent; padding:5px; }").arg((warning ? QColor(Qt::red) : o.color).name(QColor::HexArgb)));
     _stack->setCurrentWidget(_activeSkin ? static_cast<QWidget*>(_skinDigits) : static_cast<QWidget*>(_label));
     setStyleSheet(QString("QWidget { background-color:%1; }").arg(o.background.name(QColor::HexArgb)));
-    setWindowFlag(Qt::WindowStaysOnTopHint, o.alwaysOnTop);
     setAttribute(Qt::WA_TransparentForMouseEvents, o.clickThrough);
     _grip->setVisible(!o.locked && !o.clickThrough);
     if (isVisible()) show();
@@ -128,6 +128,14 @@ protected:
   }
 public:
   void setLocked(bool v) { _locked=v; }
+  void applyWindowOptions(bool alwaysOnTop, bool clickThrough, bool locked) {
+    const bool wasVisible = isVisible();
+    setWindowFlag(Qt::WindowStaysOnTopHint, alwaysOnTop);
+    setAttribute(Qt::WA_TransparentForMouseEvents, clickThrough);
+    setLocked(locked);
+    _grip->setVisible(!locked && !clickThrough);
+    if (wasVisible) show();
+  }
   void setSkin(std::shared_ptr<Skin> skin) { _activeSkin = static_cast<bool>(skin); _skinDigits->setSkin(std::move(skin)); _stack->setCurrentWidget(_activeSkin ? static_cast<QWidget*>(_skinDigits) : static_cast<QWidget*>(_label)); }
 private:
   QLabel* _label; SkinnedTextWidget* _skinDigits; QStackedLayout* _stack; QSizeGrip* _grip; QPoint _drag; bool _locked=false; bool _activeSkin=false;
@@ -154,7 +162,7 @@ class MultiCountdownInstance final : public ClockPluginInstance, public SkinSyst
 public:
   void init(const SkinManager* manager) override { _skinManager = manager; }
   explicit MultiCountdownInstance(QObject* parent=nullptr) : ClockPluginInstance(parent) {
-    _panel=new QWidget(nullptr); _panel->setWindowTitle(tr("MultiCountdown — Operator Panel"));
+    _panel=new QWidget(nullptr, Qt::Window | Qt::WindowMinimizeButtonHint | Qt::WindowCloseButtonHint); _panel->setWindowTitle(tr("MultiCountdown — Operator Panel"));
     auto* root=new QVBoxLayout(_panel);
     auto* global=new QHBoxLayout();
     auto addGlobal=[&](const QString& text, auto fn){ auto* b=new QPushButton(text); global->addWidget(b); connect(b,&QPushButton::clicked,_panel,fn); };
@@ -162,12 +170,13 @@ public:
     addGlobal(tr("Pause All"),[this]{for(int i=0;i<5;++i)pauseTimer(i);});
     addGlobal(tr("Reset All"),[this]{for(int i=0;i<5;++i)resetTimer(i);});
     addGlobal(tr("Show All"),[this]{for(auto& t:_timers){t.overlay->show();t.overlay->raise();}});
-    addGlobal(tr("Hide All"),[this]{for(auto& t:_timers)t.overlay->hide();});
+    addGlobal(tr("Hide All"),[this]{for(int i=0;i<5;++i)hideTimer(i);});
+    addGlobal(tr("Minimize Panel"),[this]{_panel->showMinimized();});
     root->addLayout(global);
     for(int i=0;i<5;++i) {
       auto& t=_timers[static_cast<size_t>(i)];
       loadState(i,t);
-      t.overlay=new TimerOverlay(i); t.overlay->setLocked(t.opt.locked); t.overlay->resize(t.opt.overlayWidth,t.opt.overlayHeight);
+      t.overlay=new TimerOverlay(i); t.overlay->applyWindowOptions(t.opt.alwaysOnTop,t.opt.clickThrough,t.opt.locked); t.overlay->resize(t.opt.overlayWidth,t.opt.overlayHeight);
       t.player=std::make_unique<QMediaPlayer>(); t.audio=std::make_unique<QAudioOutput>();
       t.player->setAudioOutput(t.audio.get()); t.audio->setVolume(t.opt.volume/100.0);
       t.criticalPlayer=std::make_unique<QMediaPlayer>(); t.criticalAudio=std::make_unique<QAudioOutput>();
@@ -180,8 +189,8 @@ public:
       button(tr("Start"),[this,i]{startTimer(i);});
       button(tr("Pause"),[this,i]{pauseTimer(i);});
       button(tr("Reset"),[this,i]{resetTimer(i);});
-      button(tr("Show"),[this,i]{auto*w=_timers[static_cast<size_t>(i)].overlay;w->show();w->raise();});
-      button(tr("Hide"),[this,i]{_timers[static_cast<size_t>(i)].overlay->hide();});
+      button(tr("Show"),[this,i]{showTimer(i);});
+      button(tr("Hide"),[this,i]{hideTimer(i);});
       button(tr("Settings"),[this,i]{editSettings(i);});
       t.status=new QLabel(tr("Ready"));row->addWidget(t.status);
       t.remainingLabel=new QLabel; row->addWidget(t.remainingLabel);
@@ -192,7 +201,7 @@ public:
         else{s.elapsedBeforePause=0;s.remaining=v;s.completed=false;}
         render(i);
       });
-      t.remaining=t.duration; render(i); registerHotkeys(i); t.overlay->show();
+      t.remaining=t.duration; render(i); registerHotkeys(i);
     }
     _clock.start();
     _tick=new QTimer(this);_tick->setInterval(100);connect(_tick,&QTimer::timeout,this,[this]{updateTimers();});_tick->start();
@@ -200,7 +209,7 @@ public:
   }
   ~MultiCountdownInstance() override { shutdown(); delete _panel; for(auto&t:_timers)delete t.overlay; }
 public slots:
-  void startup() override {if(_tick)_tick->start();for(int i=0;i<5;++i)applySkin(i);_panel->show();for(auto&t:_timers)if(!t.opt.hideOnComplete||!t.completed)t.overlay->show();}
+  void startup() override {if(_tick)_tick->start();for(int i=0;i<5;++i){applySkin(i);if(_timers[static_cast<size_t>(i)].opt.visible)showTimer(i);else _timers[static_cast<size_t>(i)].overlay->hide();}_panel->show();}
   void shutdown() override {if(_tick)_tick->stop();if(_panel)_panel->hide();for(int i=0;i<5;++i){auto&t=_timers[static_cast<size_t>(i)];saveState(i,t);t.running=false;if(t.overlay)t.overlay->hide();for(auto&h:t.hotkeys)h.reset();}}
   void update(const QDateTime&) override {}
 private:
@@ -219,6 +228,7 @@ private:
     t.opt.countUpAfterZero=s.value(key(i,"countup"),false).toBool();t.opt.flashOnComplete=s.value(key(i,"flash"),true).toBool();
     t.opt.clickThrough=s.value(key(i,"clickthrough"),false).toBool();t.opt.locked=s.value(key(i,"locked"),false).toBool();
     t.opt.hideOnComplete=s.value(key(i,"hidecomplete"),false).toBool();
+    t.opt.visible=s.value(key(i,"visible"),false).toBool();
     t.opt.overlayWidth=s.value(key(i,"overlayWidth"),220).toInt();
     t.opt.overlayHeight=s.value(key(i,"overlayHeight"),90).toInt();
     t.opt.startKey=s.value(key(i,"startkey")).toString();t.opt.pauseKey=s.value(key(i,"pausekey")).toString();
@@ -236,6 +246,8 @@ private:
     s.setValue(key(i,"warning"),t.opt.warningAt);s.setValue(key(i,"top"),t.opt.alwaysOnTop);s.setValue(key(i,"countup"),t.opt.countUpAfterZero);
     s.setValue(key(i,"flash"),t.opt.flashOnComplete);s.setValue(key(i,"clickthrough"),t.opt.clickThrough);s.setValue(key(i,"locked"),t.opt.locked);s.setValue(key(i,"hidecomplete"),t.opt.hideOnComplete);
     s.setValue(key(i,"overlayWidth"),t.opt.overlayWidth);s.setValue(key(i,"overlayHeight"),t.opt.overlayHeight);
+    if(t.overlay){t.opt.overlayWidth=t.overlay->width();t.opt.overlayHeight=t.overlay->height();}
+    s.setValue(key(i,"visible"),t.opt.visible);
     s.setValue(key(i,"startkey"),t.opt.startKey);s.setValue(key(i,"pausekey"),t.opt.pauseKey);s.setValue(key(i,"resetkey"),t.opt.resetKey);s.setValue(key(i,"showkey"),t.opt.showKey);s.setValue(key(i,"hidekey"),t.opt.hideKey);
     s.setValue(key(i,"elapsed"),t.elapsedBeforePause);s.sync();
   }
@@ -281,7 +293,7 @@ private:
     t.opt.autoReset=autoReset->isChecked();t.opt.autoResetDelay=autoResetDelay->value();t.opt.autoStartAfterReset=autoStart->isChecked();
     t.opt.volume=volume->value();t.opt.warningAt=warning->value();t.opt.alwaysOnTop=top->isChecked();t.opt.clickThrough=click->isChecked();t.opt.locked=lock->isChecked();t.opt.countUpAfterZero=countup->isChecked();t.opt.flashOnComplete=flash->isChecked();t.opt.hideOnComplete=hide->isChecked();
     t.opt.startKey=startK->keySequence().toString();t.opt.pauseKey=pauseK->keySequence().toString();t.opt.resetKey=resetK->keySequence().toString();t.opt.showKey=showK->keySequence().toString();t.opt.hideKey=hideK->keySequence().toString();
-    t.audio->setVolume(t.opt.volume/100.0);t.criticalAudio->setVolume(t.opt.volume/100.0);t.overlay->setLocked(t.opt.locked);applySkin(i);render(i);registerHotkeys(i);saveState(i,t);
+    t.audio->setVolume(t.opt.volume/100.0);t.criticalAudio->setVolume(t.opt.volume/100.0);t.overlay->applyWindowOptions(t.opt.alwaysOnTop,t.opt.clickThrough,t.opt.locked);applySkin(i);render(i);registerHotkeys(i);saveState(i,t);
   }
   void applySkin(int i){
     auto& t=_timers[static_cast<size_t>(i)];
@@ -295,13 +307,15 @@ private:
     const std::array<QString,5> seq={t.opt.startKey,t.opt.pauseKey,t.opt.resetKey,t.opt.showKey,t.opt.hideKey};
     for(int n=0;n<5;++n)if(!seq[n].isEmpty()){
       t.hotkeys[n]=std::make_unique<QHotkey>(QKeySequence(seq[n]),true,this);
-      connect(t.hotkeys[n].get(),&QHotkey::activated,this,[this,i,n]{auto&w=_timers[static_cast<size_t>(i)];switch(n){case 0:startTimer(i);break;case 1:pauseTimer(i);break;case 2:resetTimer(i);break;case 3:w.overlay->show();w.overlay->raise();break;case 4:w.overlay->hide();break;}});
+      connect(t.hotkeys[n].get(),&QHotkey::activated,this,[this,i,n]{switch(n){case 0:startTimer(i);break;case 1:pauseTimer(i);break;case 2:resetTimer(i);break;case 3:showTimer(i);break;case 4:hideTimer(i);break;}});
     }
   }
   void playSound(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.opt.sound.isEmpty())return;t.player->stop();t.player->setSource(QUrl::fromLocalFile(t.opt.sound));t.player->play();}
   void playCriticalSound(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.opt.criticalSound.isEmpty())return;t.criticalPlayer->stop();t.criticalPlayer->setSource(QUrl::fromLocalFile(t.opt.criticalSound));t.criticalPlayer->play();}
-  void render(int i){auto&t=_timers[static_cast<size_t>(i)];const bool warn=t.running&&t.remaining<=t.opt.warningAt;t.overlay->display(t.remaining,t.opt,warn);if(t.remainingLabel)t.remainingLabel->setText(tr("Remaining: %1 sec").arg(std::max<qint64>(0,t.remaining)));if(t.remaining==0&&t.opt.hideOnComplete)t.overlay->hide();}
-  void startTimer(int i){auto&t=_timers[static_cast<size_t>(i)];if(t.running)return;if(t.remaining<=0){if(t.opt.countUpAfterZero){t.elapsed.start();t.running=true;t.completed=false;t.status->setText(tr("Running"));return;}if(t.completed){t.elapsedBeforePause=0;t.remaining=t.duration;t.completed=false;t.autoResetDeadline=0;t.nextCriticalAt=0;render(i);}else return;}t.elapsed.start();t.running=true;t.completed=false;t.status->setText(tr("Running"));}
+  void showTimer(int i){auto&t=_timers[static_cast<size_t>(i)];t.opt.visible=true;t.overlay->show();t.overlay->raise();saveState(i,t);}
+  void hideTimer(int i){auto&t=_timers[static_cast<size_t>(i)];t.opt.visible=false;t.overlay->hide();saveState(i,t);}
+  void render(int i){auto&t=_timers[static_cast<size_t>(i)];const bool warn=t.running&&t.remaining<=t.opt.warningAt;t.overlay->display(t.remaining,t.opt,warn);if(t.remainingLabel)t.remainingLabel->setText(tr("Remaining: %1 sec").arg(std::max<qint64>(0,t.remaining)));if(t.remaining==0&&t.opt.hideOnComplete)hideTimer(i);}
+  void startTimer(int i){auto&t=_timers[static_cast<size_t>(i)];showTimer(i);if(t.running)return;if(t.remaining<=0){if(t.opt.countUpAfterZero){t.elapsed.start();t.running=true;t.completed=false;t.status->setText(tr("Running"));return;}if(t.completed){t.elapsedBeforePause=0;t.remaining=t.duration;t.completed=false;t.autoResetDeadline=0;t.nextCriticalAt=0;render(i);}else return;}t.elapsed.start();t.running=true;t.completed=false;t.status->setText(tr("Running"));}
   void pauseTimer(int i){auto&t=_timers[static_cast<size_t>(i)];if(!t.running)return;t.elapsedBeforePause+=t.elapsed.elapsed();t.running=false;t.status->setText(tr("Paused"));saveState(i,t);}
   void resetTimer(int i){auto&t=_timers[static_cast<size_t>(i)];t.running=false;t.completed=false;t.autoResetDeadline=0;t.nextCriticalAt=0;t.elapsedBeforePause=0;t.remaining=t.duration;t.status->setText(tr("Ready"));render(i);saveState(i,t);}
   void updateTimers(){
