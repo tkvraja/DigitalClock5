@@ -169,7 +169,7 @@ public:
     addGlobal(tr("Start All"),[this]{for(int i=0;i<5;++i)startTimer(i);});
     addGlobal(tr("Pause All"),[this]{for(int i=0;i<5;++i)pauseTimer(i);});
     addGlobal(tr("Reset All"),[this]{for(int i=0;i<5;++i)resetTimer(i);});
-    addGlobal(tr("Show All"),[this]{for(auto& t:_timers){t.overlay->show();t.overlay->raise();}});
+    addGlobal(tr("Show All"),[this]{for(int i=0;i<5;++i)showTimer(i);});
     addGlobal(tr("Hide All"),[this]{for(int i=0;i<5;++i)hideTimer(i);});
     addGlobal(tr("Minimize Panel"),[this]{_panel->showMinimized();});
     root->addLayout(global);
