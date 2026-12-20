@@ -245,8 +245,7 @@ private:
     s.setValue(key(i,"autoStartAfterReset"),t.opt.autoStartAfterReset);s.setValue(key(i,"criticalSoundEnabled"),t.opt.criticalSoundEnabled);
     s.setValue(key(i,"warning"),t.opt.warningAt);s.setValue(key(i,"top"),t.opt.alwaysOnTop);s.setValue(key(i,"countup"),t.opt.countUpAfterZero);
     s.setValue(key(i,"flash"),t.opt.flashOnComplete);s.setValue(key(i,"clickthrough"),t.opt.clickThrough);s.setValue(key(i,"locked"),t.opt.locked);s.setValue(key(i,"hidecomplete"),t.opt.hideOnComplete);
-    s.setValue(key(i,"overlayWidth"),t.opt.overlayWidth);s.setValue(key(i,"overlayHeight"),t.opt.overlayHeight);
-    if(t.overlay){t.opt.overlayWidth=t.overlay->width();t.opt.overlayHeight=t.overlay->height();}
+    s.setValue(key(i,"overlayWidth"),t.overlay?t.overlay->width():t.opt.overlayWidth);s.setValue(key(i,"overlayHeight"),t.overlay?t.overlay->height():t.opt.overlayHeight);
     s.setValue(key(i,"visible"),t.opt.visible);
     s.setValue(key(i,"startkey"),t.opt.startKey);s.setValue(key(i,"pausekey"),t.opt.pauseKey);s.setValue(key(i,"resetkey"),t.opt.resetKey);s.setValue(key(i,"showkey"),t.opt.showKey);s.setValue(key(i,"hidekey"),t.opt.hideKey);
     s.setValue(key(i,"elapsed"),t.elapsedBeforePause);s.sync();
